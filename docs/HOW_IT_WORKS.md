@@ -31,7 +31,7 @@ FlowBridge needs these **running continuously** to work:
 
 - **Gmail API calls** — to scan emails
 - **Google Sheets API** — to queue + mark sent
-- **WhatsApp Web** — to send messages
+- **WhatsApp (via wa-service / Baileys)** — to send messages
 - **All three must reach the internet**
 
 **If offline:**
@@ -50,22 +50,27 @@ FlowBridge needs these **running continuously** to work:
 
 **If token breaks:** Delete `setup/token.json`, restart — browser opens for re-auth.
 
-### 5. WhatsApp Web Session Must Stay Linked
+### 5. WhatsApp Session Must Stay Linked
 
-- First-time QR scan links your phone as "Linked Device"
-- Session persists in `chrome-profile/` volume
+- First-time pairing code (or QR) links your phone as a "Linked Device"
+- Session persists in the `wa-service/auth/` volume
 - **Session breaks if:**
   - You unlink manually (Phone → Settings → Linked Devices)
   - Phone disconnects from WhatsApp for 14+ days (Meta policy)
   - You log out from phone
   - WhatsApp detects automation and forces re-login
 
-**If session breaks:** Scan QR again via VNC (localhost:5900).
+**If session breaks:** re-pair (see [TROUBLESHOOTING.md → WhatsApp Re-Authentication](TROUBLESHOOTING.md)):
+```bash
+docker compose stop wa-service && rm -rf wa-service/auth/* && docker compose up -d wa-service
+docker compose logs wa-service | grep "PAIRING CODE"   # enter on phone
+docker compose restart job-forwarder
+```
 
 ### 6. Google Sheet Must Exist and Be Accessible
 
 - **Don't delete the Sheet** — FlowBridge loses its queue
-- **Don't rename tabs** from `Queue` or `Groups` — selectors break
+- **Don't rename tabs** from `Queue` or `Recipients` — lookups break
 - **Don't change column order** in Queue tab — data goes wrong column
 - **Don't remove your own access** to the Sheet
 
@@ -78,8 +83,8 @@ FlowBridge needs these **running continuously** to work:
 | Laptop sleeps mid-cycle | Cycle pauses, resumes on wake |
 | Wi-Fi drops | Retries 3x, skips if still down, next cycle retries |
 | Docker Desktop quit | Container stops, no more sends until restart |
-| Chrome crashes | SessionHeal auto-recovers < 5 sec |
-| WhatsApp phone dies 14+ days | Session expires, needs QR re-scan |
+| WhatsApp socket drops | Baileys auto-reconnects in seconds |
+| WhatsApp phone dies 14+ days | Session expires, needs re-pair (code/QR in logs) |
 | OAuth token expires | Auto-refresh, no action needed |
 | OAuth consent revoked | Delete token.json, restart, re-authorize |
 | Sheet deleted | FATAL — recreate Sheet + re-init |
@@ -95,11 +100,11 @@ Running 24/7 on your machine:
 
 | Resource | Usage | Impact |
 |----------|-------|--------|
-| RAM | 400–600 MB | Noticeable on 4GB machine |
-| CPU | ~2% idle, ~15% when sending | Mostly idle between cycles |
-| Disk | ~2 GB Docker image + 400MB profile | One-time |
+| RAM | ~80–150 MB (both containers) | Light — no Chrome |
+| CPU | ~1% idle, brief spike when sending | Mostly idle between cycles |
+| Disk | ~400 MB images + small auth volume | One-time |
 | Network | ~10 MB/hour | Negligible |
-| Battery | Medium drain (Chrome running) | Keep laptop plugged in |
+| Battery | Low drain (no browser) | Still keep laptop plugged in for 24/7 |
 
 ---
 
@@ -123,10 +128,11 @@ Per Meta policy:
 - If your phone doesn't open WhatsApp for **14 consecutive days**, linked devices disconnect
 - Solution: open WhatsApp on your phone at least once every 2 weeks
 
-### Chrome Updates
+### wa-service / Baileys Updates
 
-- Chrome in container stays on the version that was in Docker image
-- Auto-rebuild when WhatsApp Web breaks: `docker compose build --no-cache`
+- Baileys version is pinned in `wa-service/package.json`
+- If WhatsApp protocol changes break sends, bump Baileys and rebuild:
+  `docker compose build --no-cache wa-service && docker compose up -d wa-service`
 
 ---
 
@@ -135,7 +141,7 @@ Per Meta policy:
 **Each user = separate FlowBridge instance.**
 
 - Do NOT share OAuth tokens
-- Do NOT share Chrome profile (WhatsApp session)
+- Do NOT share `wa-service/auth/` (WhatsApp session keys)
 - Do NOT share the Sheet (unless trusted co-owner)
 
 Each person should run their own container with their own credentials.
@@ -154,8 +160,8 @@ If you want 24/7 without your laptop:
 ### Option B: Cloud VPS
 - DigitalOcean, Hetzner, Linode: $5-10/mo
 - Always on, always connected
-- Chrome profile persists in cloud volume
-- Scan QR once via VNC tunnel (SSH forwarding)
+- `wa-service/auth/` persists in cloud volume
+- Pair once via the code in `docker compose logs wa-service` (no VNC needed)
 
 ### Option C: Home Desktop
 - Leave it on

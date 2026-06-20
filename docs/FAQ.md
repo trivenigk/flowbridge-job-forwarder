@@ -6,10 +6,10 @@
 
 ### Will my WhatsApp account get banned?
 
-**Possibly.** FlowBridge uses WhatsApp Web automation (unofficial). WhatsApp's ToS discourages this. Mitigations:
+**Possibly.** FlowBridge uses Baileys, an unofficial WhatsApp client (not the paid Business API). WhatsApp's ToS discourages this. Mitigations:
 - 1 combined message per hour max (low volume)
 - Human-like delays
-- Uses your own browser session (not API impersonation)
+- Uses your own linked-device session (not API impersonation)
 
 Use a **secondary number** if you are worried. Or switch to Telegram (has free Bot API).
 
@@ -18,7 +18,7 @@ Use a **secondary number** if you are worried. Or switch to Telegram (has free B
 **Yes — everything runs on your machine.**
 - No external servers
 - No telemetry, no phone-home
-- Your credentials, Chrome session, emails — all local
+- Your credentials, WhatsApp session keys, emails — all local
 - Docker container is isolated
 
 ### Who can see my OAuth credentials?
@@ -56,14 +56,13 @@ Default: **every 1 hour**. Change `CHECK_INTERVAL_SECONDS` in `agent/config.py`.
 3. Body text similarity ≥70% against any previously sent
 4. Batch dedup within current poll cycle
 
-### What happens if Chrome crashes?
+### What happens if the WhatsApp connection drops?
 
-SessionHeal auto-recovers:
-1. Docker restarts container
-2. Stale lock files removed
-3. Chrome launches fresh
-4. WhatsApp session restored from persistent volume
-5. No QR re-scan needed
+Baileys auto-recovers:
+1. The WebSocket reconnects within seconds (no browser to crash)
+2. Session keys persist in `wa-service/auth/`
+3. The companion-device link is restored automatically
+4. No QR or pairing-code re-entry needed
 
 ### Can I run it 24/7?
 
@@ -75,7 +74,7 @@ When laptop sleeps, Docker pauses. Resumes on wake. May miss one cycle but catch
 
 ### What about phone without WhatsApp linked?
 
-Linked device (via QR) stays linked even if your phone is off. It will stop working only if you:
+Linked device (via pairing code or QR) stays linked even if your phone is off. It will stop working only if you:
 - Log out from your phone
 - Don't open WhatsApp for 14 days (Meta policy)
 
@@ -99,7 +98,7 @@ cd agent
 pip install -r requirements.txt
 python main.py
 ```
-Needs Chrome installed locally. Chrome profile conflicts with your regular Chrome.
+No local Chrome is involved — WhatsApp sending runs in the separate `wa-service` container (Node + Baileys), which the Python `job-forwarder` calls over HTTP. If you run Python directly you'll still need `wa-service` running for messages to go out.
 
 ### Can I run multiple instances?
 
@@ -115,7 +114,7 @@ One per instance. Run multiple Docker containers on different ports.
 
 ### Can I add unlimited groups?
 
-Yes. Just add rows to the Groups tab in your Sheet.
+Yes. Just add rows to the **Recipients** tab in your Sheet (Name, Type, Keywords, Active). The legacy **Groups** tab is still read as a fallback.
 
 ### How do I find the exact group name?
 
@@ -184,7 +183,7 @@ Free quotas are massive:
 
 - **Your own Gmail:** Yes, it's your data
 - **Your own Sheet:** Yes, your data
-- **WhatsApp Web automation:** Technically against ToS. Rare enforcement for low-volume personal use. Use at own risk.
+- **Unofficial WhatsApp automation (Baileys):** Technically against ToS. Rare enforcement for low-volume personal use. Use at own risk.
 - **Commercial use:** Gray area. Use official APIs instead.
 
 ### Ethical considerations

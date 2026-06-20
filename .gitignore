@@ -14,6 +14,10 @@ setup/*.json
 # Chrome profile (contains WhatsApp session)
 chrome-profile/
 
+# Baileys wa-service — session keys + node deps (NEVER commit auth)
+wa-service/auth/
+wa-service/node_modules/
+
 # Python
 __pycache__/
 *.pyc
@@ -45,3 +49,6 @@ Thumbs.db
 # Test files
 agent/test_*.py
 agent/queue_jobs.py
+
+# Personal marketing drafts — never commit
+personal_linkedin/

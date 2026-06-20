@@ -40,6 +40,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive.readonly",
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/calendar.events",
 ]
 
 
@@ -90,28 +91,74 @@ def _get_worksheet() -> gspread.Worksheet:
     return _get_spreadsheet().worksheet(GOOGLE_SHEET_NAME)
 
 
-def get_groups() -> list[str]:
-    """Read WhatsApp group names from the 'Groups' tab in the Sheet.
+def get_recipients() -> list[dict]:
+    """Read recipients from 'Recipients' tab (preferred) or 'Groups' tab (legacy).
 
-    Falls back to config.WHATSAPP_GROUPS if the tab doesn't exist.
-    Column A = GroupName (skip header row, skip empty rows).
+    Recipients tab columns:
+      A: Name      — group name OR contact name OR phone
+      B: Type      — 'group' or 'individual' (default 'group')
+      C: Keywords  — comma-separated filter keywords (empty = all jobs)
+      D: Active    — 'Y' or 'N' (default 'Y')
+
+    Returns list of dicts: {name, type, keywords, active}
     """
     from config import WHATSAPP_GROUPS
 
     try:
         sheet = _get_spreadsheet()
-        ws = sheet.worksheet("Groups")
-        rows = ws.get_all_values()
-        groups = [row[0].strip() for row in rows[1:] if row and row[0].strip()]
-        if groups:
-            logger.info("Loaded %d group(s) from Groups tab: %s", len(groups), groups)
-            return groups
-        else:
-            logger.warning("Groups tab is empty — falling back to config")
-            return WHATSAPP_GROUPS
-    except gspread.WorksheetNotFound:
-        logger.warning("No 'Groups' tab found — falling back to config")
-        return WHATSAPP_GROUPS
+        # Try Recipients tab first
+        try:
+            ws = sheet.worksheet("Recipients")
+            rows = ws.get_all_values()
+            recipients = []
+            for row in rows[1:]:
+                if not row or not row[0].strip():
+                    continue
+                active = _safe_get(row, 3, "Y").upper()
+                if active == "N":
+                    continue
+                kw_str = _safe_get(row, 2)
+                keywords = [k.strip().lower() for k in kw_str.split(",") if k.strip()]
+                recipients.append({
+                    "name": row[0].strip(),
+                    "type": _safe_get(row, 1, "group").lower() or "group",
+                    "keywords": keywords,
+                    "active": True,
+                })
+            if recipients:
+                logger.info("Loaded %d recipient(s) from Recipients tab", len(recipients))
+                return recipients
+        except gspread.WorksheetNotFound:
+            pass
+
+        # Fallback to legacy Groups tab
+        try:
+            ws = sheet.worksheet("Groups")
+            rows = ws.get_all_values()
+            recipients = [
+                {"name": row[0].strip(), "type": "group", "keywords": [], "active": True}
+                for row in rows[1:] if row and row[0].strip()
+            ]
+            if recipients:
+                logger.info("Loaded %d group(s) from legacy Groups tab", len(recipients))
+                return recipients
+        except gspread.WorksheetNotFound:
+            pass
+    except Exception:
+        logger.exception("Failed reading recipients from Sheet")
+
+    # Final fallback to config
+    logger.warning("No tab found — falling back to config WHATSAPP_GROUPS")
+    return [
+        {"name": g, "type": "group", "keywords": [], "active": True}
+        for g in WHATSAPP_GROUPS
+    ]
+
+
+# Backward compat alias
+def get_groups() -> list[str]:
+    """Legacy: returns just names. Prefer get_recipients() for full data."""
+    return [r["name"] for r in get_recipients()]
 
 
 def _safe_get(row: list, index: int, default: str = "") -> str:

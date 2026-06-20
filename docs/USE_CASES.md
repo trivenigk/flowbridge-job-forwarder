@@ -180,16 +180,16 @@ See `docs/PAPER.md` for full comparison.
 
 ## Multi-Platform (Advanced)
 
-FlowBridge uses WhatsApp Web. Port to other platforms:
+FlowBridge uses Baileys for WhatsApp. Port to other platforms:
 
 | Platform | Approach |
 |----------|----------|
-| **Telegram** | Use Telegram Bot API (free, official) — replace Selenium entirely |
+| **Telegram** | Use Telegram Bot API (free, official) — replace the Baileys WhatsApp client entirely |
 | **Slack** | Use Incoming Webhooks (free, official) |
 | **Discord** | Use Webhooks (free, official) |
 | **Teams** | Use Incoming Webhook (free) |
 
-**Recommendation:** If your platform has an official API, use it. WhatsApp Web automation is only because there's no free WhatsApp API for groups.
+**Recommendation:** If your platform has an official API, use it. Unofficial WhatsApp automation (Baileys) is only because there's no free official WhatsApp API for groups.
 
 ---
 
@@ -200,7 +200,7 @@ FlowBridge uses WhatsApp Web. Port to other platforms:
 | 1 (personal) | 20 emails/day | $0 |
 | 10 (team) | 200 emails/day | $0 (if self-hosted) |
 | 100 (community) | 2000 emails/day | ~$5/month for VPS |
-| 1000+ | 20K+ emails/day | Rewrite with message queue (Kafka/Redis), drop WhatsApp Web, use Telegram Bot API |
+| 1000+ | 20K+ emails/day | Rewrite with message queue (Kafka/Redis), drop the unofficial WhatsApp client, use Telegram Bot API |
 
 ---
 

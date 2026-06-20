@@ -5,7 +5,8 @@
 - Docker Desktop installed ([download](https://www.docker.com/products/docker-desktop/))
 - A Google account (Gmail)
 - A phone with WhatsApp installed
-- A VNC viewer (e.g., [RealVNC Viewer](https://www.realvnc.com/en/connect/download/viewer/) — free)
+
+That's it — just Docker and your phone. No VNC viewer or browser needed.
 
 ## Step 1: Clone the Repository
 
@@ -57,7 +58,10 @@ cp .env.example .env
 Edit `.env`:
 ```
 GOOGLE_SHEET_ID=your-sheet-id-here
-CHROME_PROFILE_PATH=C:\Users\YourName\projects\job-forwarder\chrome-profile
+# Your phone number in international format, used for WhatsApp pairing-code login
+WA_PHONE_NUMBER=+15551234567
+# Legacy (optional) — only used by the old Selenium fallback; not needed for normal setup
+# CHROME_PROFILE_PATH=C:\Users\YourName\projects\job-forwarder\chrome-profile
 ```
 
 ## Step 5: Authenticate with Google (First Time Only)
@@ -72,7 +76,7 @@ This opens your browser for Google login. After authorizing, a `setup/token.json
 
 ## Step 6: Set Up the Sheet
 
-Run the setup script to create Queue and Groups tabs:
+Run the setup script to create Queue and Recipients tabs:
 
 ```bash
 python -c "
@@ -89,9 +93,9 @@ ws = sheet.sheet1
 ws.update_title('Queue')
 ws.update('A1:I1', [['ID', 'Status', 'Subject', 'Body', 'Company', 'Source', 'DateReceived', 'DateSent', 'RetryCount']])
 
-# Create Groups tab
-gs = sheet.add_worksheet(title='Groups', rows=20, cols=1)
-gs.update('A1:A2', [['GroupName'], ['Your WhatsApp Group Name Here']])
+# Create Recipients tab
+rs = sheet.add_worksheet(title='Recipients', rows=50, cols=4)
+rs.update('A1:D2', [['Name', 'Type', 'Keywords', 'Active'], ['Your WhatsApp Group Name Here', 'group', '', 'TRUE']])
 
 print('Sheet setup complete!')
 "
@@ -105,14 +109,33 @@ docker compose build
 docker compose up -d
 ```
 
-## Step 8: Scan WhatsApp QR Code (First Time Only)
+## Step 8: Link WhatsApp (First Time Only)
 
-1. Open your VNC viewer
-2. Connect to `localhost:5900` (no password)
-3. You'll see Chrome with WhatsApp Web QR code
-4. Open WhatsApp on your phone > Settings > Linked Devices > Link a Device
-5. Scan the QR code
-6. Close the VNC viewer — you won't need it again
+The `wa-service` container connects to WhatsApp directly over its protocol — no browser, no QR window. You link your account with a **pairing code** (or an ASCII QR printed to the logs).
+
+Easiest path — run the auth helper, which stops `wa-service`, wipes any old session, restarts, and prints the pairing code:
+
+```bash
+# Linux / macOS
+./scripts/whatsapp-auth.sh
+
+# Windows (PowerShell)
+.\scripts\whatsapp-auth.ps1
+```
+
+Or do it manually by reading the logs:
+
+```bash
+docker compose logs wa-service
+```
+
+Then on your phone:
+
+1. Open WhatsApp > **Settings > Linked Devices > Link a Device**
+2. Tap **Link with phone number instead**
+3. Enter the pairing code shown in the logs (this requires `WA_PHONE_NUMBER` set in `.env`)
+
+If you prefer scanning, the same logs also print an ASCII QR code you can scan from the **Link a Device** screen. Once linked, the session key is saved to the `wa-service/auth/` volume and reused automatically.
 
 ## Step 9: Add Jobs to the Queue
 
@@ -132,12 +155,21 @@ Add rows to the Queue tab in your Google Sheet with Status = `PENDING`:
 
 The agent polls every 2 hours and sends all PENDING jobs as one combined message.
 
-## Step 10: Manage Groups
+## Step 10: Manage Recipients
 
-Edit the **Groups** tab in your Google Sheet:
-- Add a row with the exact WhatsApp group name to add a group
-- Delete a row to remove a group
-- Changes take effect on the next poll cycle (no restart needed)
+Edit the **Recipients** tab in your Google Sheet. Columns:
+
+| Column | Description | Example |
+|--------|-------------|---------|
+| A: Name | Exact WhatsApp group name or contact name | Data Eng Jobs |
+| B: Type | `group` or `individual` | group |
+| C: Keywords | Optional filter — only matching jobs go here (blank = all) | remote, senior |
+| D: Active | `TRUE` to send, `FALSE` to pause | TRUE |
+
+- Add a row to add a recipient; set Active to `FALSE` (or delete the row) to stop sending.
+- Changes take effect on the next poll cycle (no restart needed).
+
+> Legacy: a single-column **Groups** tab (just group names) is still read as a fallback if no Recipients tab exists.
 
 ## Common Commands
 
@@ -151,16 +183,24 @@ docker compose down
 # Restart after config changes
 docker compose down && docker compose build && docker compose up -d
 
-# View WhatsApp via VNC
-# Connect VNC viewer to localhost:5900
+# Watch the WhatsApp service (pairing codes, link status, send activity)
+docker compose logs -f wa-service
+
+# Check that wa-service is up and logged in
+docker exec wa-service node -e "require('http').get('http://localhost:3000/health',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>console.log(d))})"
+# Expect: {"ready":true,"loggedIn":true,...}
+
+# Re-link WhatsApp (wipes session, prints a fresh pairing code)
+./scripts/whatsapp-auth.sh        # or .\scripts\whatsapp-auth.ps1 on Windows
 ```
 
 ## Troubleshooting
 
 | Issue | Solution |
 |-------|----------|
-| Chrome crashes on start | Run `docker compose down`, delete `chrome-profile/SingletonLock`, restart |
-| WhatsApp asks for QR again | Connect VNC to localhost:5900 and re-scan |
+| `wa-service` not ready / health shows `loggedIn:false` | Re-link with `./scripts/whatsapp-auth.sh` (or `.\scripts\whatsapp-auth.ps1`) |
+| No pairing code in logs | Ensure `WA_PHONE_NUMBER=+<countrycode><number>` is set in `.env`, then re-run the auth helper |
+| WhatsApp asks to link again | Session expired — run the auth helper to wipe `wa-service/auth/` and re-pair |
 | OAuth token expired | Run `python -c "from sheets import _get_creds; _get_creds()"` locally |
-| Jobs not sending | Check `docker compose logs` for errors |
-| Group not found | Ensure group name in Sheet matches WhatsApp exactly (case-sensitive) |
+| Jobs not sending | Check `docker compose logs -f wa-service` and the health command for errors |
+| Recipient not found | Ensure the Name in the Recipients tab matches the WhatsApp group/contact exactly (case-sensitive) |

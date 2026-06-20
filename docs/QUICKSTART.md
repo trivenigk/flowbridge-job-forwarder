@@ -91,23 +91,33 @@ The script will:
 - Check Docker is running
 - Create folders
 - Create `.env` config file
-- Build the Docker image (takes 2–3 min first time)
-- Start the container
+- Build the Docker images (takes 2–3 min first time)
+- Start the containers (`job-forwarder` + `wa-service`) via `docker compose up -d`
 
 ---
 
 ## Step 6: First-Time WhatsApp Login (1 min)
 
-1. **Install VNC Viewer:** https://www.realvnc.com/en/connect/download/viewer/ (free)
-2. **Open VNC Viewer**
-3. In the address bar type: `localhost:5900`
-4. Press Enter (no password)
-5. You see Chrome with a **WhatsApp QR code**
-6. Open WhatsApp on your phone:
-   - Tap **⋮** (menu) → **Linked Devices** → **Link a Device**
-   - Scan the QR code
-7. Close the VNC viewer window
-8. **Done.** Session is saved — you won't need VNC again.
+WhatsApp sending runs in a separate `wa-service` container (Node + Baileys). It talks to WhatsApp directly — no browser, no QR window to click into.
+
+**Easiest way:** run the auth helper, which walks you through login:
+```bash
+./scripts/whatsapp-auth.sh      # macOS/Linux
+.\scripts\whatsapp-auth.ps1     # Windows PowerShell
+```
+
+**Or do it manually:**
+1. Show the wa-service logs:
+   ```bash
+   docker compose logs wa-service
+   ```
+2. Link your phone using **one** of these:
+   - **Pairing code** (if you set `WA_PHONE_NUMBER` in `.env`): an 8-character code prints in the logs.
+   - **QR code** (otherwise): an ASCII QR code prints right in the terminal.
+3. On your phone, open WhatsApp → **Settings** → **Linked Devices** → **Link a Device**:
+   - For the pairing code: tap **Link with phone number instead** and enter the code.
+   - For the QR: scan the ASCII QR shown in your terminal.
+4. **Done.** Session keys are saved in the `wa-service/auth/` volume — you won't need to log in again.
 
 ---
 
@@ -122,16 +132,22 @@ Rename Sheet1 to **Queue**. In row 1 paste these headers:
 |---|---|---|---|---|---|---|---|---|
 | ID | Status | Subject | Body | Company | Source | DateReceived | DateSent | RetryCount |
 
-### Groups tab
-Click **+** at bottom → new sheet → rename to **Groups**. In row 1:
+### Recipients tab
+Click **+** at bottom → new sheet → rename to **Recipients**. In row 1 paste these headers:
 
-| A |
-|---|
-| GroupName |
+| A | B | C | D |
+|---|---|---|---|
+| Name | Type | Keywords | Active |
 
-Row 2: paste your WhatsApp group name **exactly as it appears in WhatsApp** (case-sensitive).
+Row 2 onward, one recipient per row:
+- **Name** — the WhatsApp group or contact name **exactly as it appears in WhatsApp** (case-sensitive).
+- **Type** — `group` or `individual`.
+- **Keywords** — optional filter words to route only matching jobs to this recipient.
+- **Active** — `TRUE` to send, `FALSE` to pause.
 
-Add more rows for more groups.
+Add more rows for more recipients.
+
+> **Legacy:** a single-column **Groups** tab (header `GroupName`, one group per row) is still read as a fallback if no Recipients tab exists. Prefer the Recipients tab for new setups.
 
 ---
 
@@ -144,7 +160,7 @@ docker compose logs --tail 20
 You should see:
 ```
 [INFO] job-forwarder — === Job Forwarder Agent starting ===
-[INFO] whatsapp — WhatsApp Web loaded successfully
+[INFO] job-forwarder — wa-service ready (groups cached: 3)
 [INFO] sheets — Found 0 actionable job(s)
 [INFO] job-forwarder — No pending jobs — sleeping
 ```
@@ -167,7 +183,7 @@ You should see:
 
 ## What Now?
 
-- Add groups to Groups tab anytime — no restart needed
+- Add recipients to the Recipients tab anytime — no restart needed
 - Tune which emails get forwarded: edit `agent/config.py` → `GMAIL_SEARCH_QUERY`
 - Tune how often: edit `CHECK_INTERVAL_SECONDS`
 - Run other use cases: see [USE_CASES.md](USE_CASES.md)

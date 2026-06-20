@@ -1,227 +1,97 @@
-"""WhatsApp Web sender using Selenium.
+"""WhatsApp sender — thin HTTP client for the Baileys wa-service.
 
-Automates Chrome with an existing profile so WhatsApp Web stays logged in.
-Sends structured job alert messages to configured groups.
+Replaces the old Selenium/Chrome WhatsApp Web automation (kept in
+whatsapp_selenium.py for rollback). No browser, no Xvfb, no VNC.
+
+WhatsAppSender keeps the same interface main.py already uses:
+  - start()                 -> wait until the wa-service is logged in/ready
+  - send_to_group(name,msg) -> POST /send, returns True/False
+  - close()                 -> no-op (no browser to close)
 """
 
-import glob
 import logging
-import os
-import subprocess
 import time
 
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.common.exceptions import (
-    TimeoutException,
-    NoSuchElementException,
-    WebDriverException,
-)
-from webdriver_manager.chrome import ChromeDriverManager
+import requests
 
-from config import WHATSAPP_WEB_URL, CHROME_PROFILE_PATH, MESSAGE_MAX_LENGTH
+from config import MESSAGE_MAX_LENGTH, WA_SERVICE_URL, WA_READY_TIMEOUT
 
 logger = logging.getLogger(__name__)
 
-# Timeouts (seconds)
-PAGE_LOAD_TIMEOUT = 60
-ELEMENT_WAIT = 20
-SEND_DELAY = 2
+HEALTH_POLL_SECONDS = 5
+SEND_TIMEOUT = 60
 
 
 class WhatsAppSender:
-    """Controls Chrome + WhatsApp Web to send messages to groups."""
+    """Sends WhatsApp messages by calling the Baileys wa-service over HTTP."""
 
     def __init__(self):
-        self.driver = None
-
-    @staticmethod
-    def _cleanup_profile_locks():
-        """Remove stale Chrome lock files so a fresh session can start."""
-        if not CHROME_PROFILE_PATH:
-            return
-        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-            path = os.path.join(CHROME_PROFILE_PATH, name)
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-        # Kill any orphaned chromedriver processes
-        try:
-            subprocess.run(
-                ["taskkill", "/F", "/IM", "chromedriver.exe"],
-                capture_output=True, timeout=5,
-            )
-        except Exception:
-            pass
+        self.base_url = WA_SERVICE_URL.rstrip("/")
 
     def start(self) -> None:
-        """Launch Chrome with a dedicated bot profile and open WhatsApp Web.
+        """Block until wa-service reports it is logged in and ready.
 
-        Uses a separate profile directory so it doesn't conflict with
-        the user's already-running Chrome instance. Auto-cleans stale locks.
-        Detects Docker (DISPLAY env) and adjusts settings accordingly.
+        On first run the service needs a one-time pairing (QR or pairing code,
+        shown in the wa-service logs). Raises on timeout so the supervisor
+        (restart: unless-stopped) relaunches the agent.
         """
-        self._cleanup_profile_locks()
-        time.sleep(1)
-
-        in_docker = os.environ.get("DISPLAY") == ":99"
-
-        opts = Options()
-        if CHROME_PROFILE_PATH:
-            opts.add_argument(f"--user-data-dir={CHROME_PROFILE_PATH}")
-        opts.add_argument("--no-sandbox")
-        opts.add_argument("--disable-dev-shm-usage")
-        opts.add_argument("--disable-gpu")
-        opts.add_argument("--disable-extensions")
-        opts.add_argument("--window-size=1920,1080")
-
-        if in_docker:
-            # In Docker: use system-installed Chrome, no window manager
-            opts.binary_location = "/usr/bin/google-chrome"
-            opts.add_argument("--disable-software-rasterizer")
-            logger.info("Running in Docker with virtual display")
-
-        service = Service(ChromeDriverManager().install())
-        self.driver = webdriver.Chrome(service=service, options=opts)
-        self.driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT)
-
-        logger.info("Opening WhatsApp Web...")
-        self.driver.get(WHATSAPP_WEB_URL)
-
-        # Wait until the main chat pane is loaded (user must already be logged in)
-        try:
-            WebDriverWait(self.driver, PAGE_LOAD_TIMEOUT).until(
-                EC.presence_of_element_located((By.CSS_SELECTOR, 'div[data-tab="3"]'))
-            )
-            logger.info("WhatsApp Web loaded successfully")
-        except TimeoutException:
-            logger.error(
-                "WhatsApp Web did not load in time. "
-                "Make sure you are logged in with the Chrome profile."
-            )
-            raise
-
-    def _find_search_box(self):
-        """Find the WhatsApp search input (it's an <input>, not contenteditable)."""
-        selectors = [
-            (By.CSS_SELECTOR, 'input[data-tab="3"]'),
-            (By.CSS_SELECTOR, 'input[aria-label*="Search"]'),
-            (By.CSS_SELECTOR, '[data-tab="3"][role="textbox"]'),
-        ]
-        for by, sel in selectors:
+        deadline = time.time() + WA_READY_TIMEOUT
+        warned_login = False
+        while time.time() < deadline:
             try:
-                el = WebDriverWait(self.driver, 5).until(
-                    EC.element_to_be_clickable((by, sel))
-                )
-                return el
-            except (TimeoutException, NoSuchElementException):
-                continue
-        raise NoSuchElementException("Could not find WhatsApp search box")
+                resp = requests.get(f"{self.base_url}/health", timeout=10)
+                data = resp.json()
+                if data.get("ready"):
+                    logger.info(
+                        "wa-service ready (groups cached: %s)", data.get("groups")
+                    )
+                    return
+                if not data.get("loggedIn") and not warned_login:
+                    logger.warning(
+                        "wa-service not logged in yet — complete pairing "
+                        "(check wa-service logs for QR / pairing code)."
+                    )
+                    warned_login = True
+                else:
+                    logger.info("Waiting for wa-service to be ready...")
+            except requests.RequestException as exc:
+                logger.debug("wa-service not reachable yet: %s", exc)
+            time.sleep(HEALTH_POLL_SECONDS)
 
-    def _find_message_box(self):
-        """Find the WhatsApp message input (appears after opening a chat)."""
-        selectors = [
-            (By.CSS_SELECTOR, 'div[data-tab="10"] div[contenteditable="true"]'),
-            (By.CSS_SELECTOR, 'div[data-tab="10"] p'),
-            (By.CSS_SELECTOR, 'div[role="textbox"][data-tab="10"]'),
-            (By.CSS_SELECTOR, 'input[data-tab="10"]'),
-            (By.CSS_SELECTOR, 'footer div[contenteditable="true"]'),
-            (By.CSS_SELECTOR, 'footer input[role="textbox"]'),
-        ]
-        for by, sel in selectors:
-            try:
-                el = WebDriverWait(self.driver, 10).until(
-                    EC.element_to_be_clickable((by, sel))
-                )
-                return el
-            except (TimeoutException, NoSuchElementException):
-                continue
-        raise NoSuchElementException("Could not find WhatsApp message box")
+        logger.error("wa-service not ready within %ds — exiting", WA_READY_TIMEOUT)
+        raise TimeoutError("wa-service not ready")
 
     def send_to_group(self, group_name: str, message: str) -> bool:
-        """Search for a group by name and send a message.
+        """POST a message to a group/contact by name (or phone/JID).
 
-        Returns True on success, False on failure.
+        Returns True on success, False on any failure (caller handles retry).
         """
         try:
-            # Click and type in the search box
-            search_box = self._find_search_box()
-            search_box.click()
-            time.sleep(0.5)
-            search_box.clear()
-            time.sleep(0.3)
-            search_box.send_keys(group_name)
-            time.sleep(SEND_DELAY)
-
-            # Click the matching group in search results
-            group_el = WebDriverWait(self.driver, ELEMENT_WAIT).until(
-                EC.presence_of_element_located(
-                    (By.XPATH, f'//span[@title="{group_name}"]')
-                )
+            resp = requests.post(
+                f"{self.base_url}/send",
+                json={"to": group_name, "message": message},
+                timeout=SEND_TIMEOUT,
             )
-            group_el.click()
-            time.sleep(1)
-
-            # Find the message input box
-            msg_box = self._find_message_box()
-            msg_box.click()
-            time.sleep(0.3)
-
-            # Use JavaScript clipboard API to paste the message (supports emojis)
-            # This avoids ChromeDriver's BMP-only limitation with send_keys
-            escaped = message.replace("\\", "\\\\").replace("`", "\\`").replace("$", "\\$")
-            self.driver.execute_script(
-                f"""
-                const el = arguments[0];
-                const dt = new DataTransfer();
-                dt.setData('text/plain', `{escaped}`);
-                const paste = new ClipboardEvent('paste', {{
-                    clipboardData: dt,
-                    bubbles: true,
-                    cancelable: true,
-                }});
-                el.dispatchEvent(paste);
-                """,
-                msg_box,
-            )
-            time.sleep(1)
-
-            # Press Enter to send
-            msg_box.send_keys(Keys.ENTER)
-            time.sleep(SEND_DELAY)
-
-            logger.info("Message sent to '%s'", group_name)
-            return True
-
-        except (TimeoutException, NoSuchElementException) as exc:
-            logger.error("Failed to send to '%s': %s", group_name, exc)
-            return False
-
-        except WebDriverException as exc:
-            logger.error("Browser error sending to '%s': %s", group_name, exc)
-            return False
-
-        finally:
-            # Press Escape to close search and reset state
+            if resp.status_code == 200 and resp.json().get("ok"):
+                logger.info("Message sent to '%s'", group_name)
+                return True
+            # Non-200 or ok:false — surface the service's error reason
             try:
-                body = self.driver.find_element(By.TAG_NAME, "body")
-                body.send_keys(Keys.ESCAPE)
-                time.sleep(0.5)
-            except WebDriverException:
-                pass
+                reason = resp.json().get("error", resp.text)
+            except ValueError:
+                reason = resp.text
+            logger.error(
+                "Failed to send to '%s' (HTTP %d): %s",
+                group_name, resp.status_code, reason,
+            )
+            return False
+        except requests.RequestException as exc:
+            logger.error("wa-service request failed for '%s': %s", group_name, exc)
+            return False
 
     def close(self) -> None:
-        """Quit the browser."""
-        if self.driver:
-            self.driver.quit()
-            self.driver = None
-            logger.info("Browser closed")
+        """No browser to close — kept for interface compatibility."""
+        return None
 
 
 def format_message(job: dict) -> str:
@@ -259,6 +129,31 @@ def format_message(job: dict) -> str:
             blank_count = 0
             cleaned.append(line)
     body = '\n'.join(cleaned).strip()
+    # Extract phone numbers from full body BEFORE truncation
+    # Order matters: longer/intl patterns first so US pattern doesn't eat parts of intl
+    phone_patterns = [
+        r'\+91[\s.-]?\d{5}[\s.-]?\d{5}\b',                             # India: +91 98765 43210
+        r'\+\d{1,3}[\s.-]?\d{6,12}\b',                                 # Generic intl
+        r'\+?1?[\s.-]?\(?(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b',  # US: 555-123-4567
+    ]
+    raw_body = job.get("body", "")
+    found_phones = {}  # last-10-digits -> formatted
+    spans_used = []
+    for pat in phone_patterns:
+        for m in re.finditer(pat, raw_body):
+            # Skip if overlaps with already-matched span (prevents intl numbers matching as US)
+            if any(s <= m.start() < e or s < m.end() <= e for s, e in spans_used):
+                continue
+            phone = m.group(0).strip()
+            digits = re.sub(r'\D', '', phone)
+            if not (10 <= len(digits) <= 13):
+                continue
+            key = digits[-10:]  # canonical: last 10 digits
+            if key not in found_phones:
+                found_phones[key] = phone
+                spans_used.append((m.start(), m.end()))
+    phone_str = " | ".join(list(found_phones.values())[:3]) if found_phones else None
+
     if len(body) > MESSAGE_MAX_LENGTH:
         body = body[:MESSAGE_MAX_LENGTH] + "..."
 
@@ -267,6 +162,10 @@ def format_message(job: dict) -> str:
     source = job.get("source", "N/A")
     date_received = job.get("date_received", "")
 
+    contact_line = f"\U0001f4e7 Source: {source}\n"
+    if phone_str:
+        contact_line += f"\U0001f4de Phone: {phone_str}\n"
+
     msg = (
         f"\U0001f4cb *Job Alert*\n"
         f"\U0001f3e2 *Company:* {company}\n"
@@ -274,10 +173,10 @@ def format_message(job: dict) -> str:
         f"\n"
         f"{body}\n"
         f"\n"
-        f"\U0001f4e7 Source: {source}\n"
+        f"{contact_line}"
         f"\U0001f4c5 {date_received}\n"
         f"\n"
-        f"\u26a0\ufe0f _Disclaimer: If interested, please reach out to the contact provided above. "
+        f"⚠️ _Disclaimer: If interested, please reach out to the contact provided above. "
         f"Do not contact me regarding this posting._"
     )
     return msg

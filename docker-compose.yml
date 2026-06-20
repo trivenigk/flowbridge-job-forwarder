@@ -1,10 +1,31 @@
 version: "3.8"
 
 services:
+  # Lightweight WhatsApp sender (Baileys, no browser). Replaces Selenium/Chrome.
+  wa-service:
+    build: ./wa-service
+    container_name: wa-service
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Set WA_PHONE_NUMBER in .env (e.g. +15551234567) for pairing-code login.
+      # Leave empty to use QR login (ASCII QR printed in `docker logs wa-service`).
+      - WA_PHONE_NUMBER=${WA_PHONE_NUMBER:-}
+      - AUTH_DIR=/app/auth
+      - LOG_LEVEL=info
+    volumes:
+      # Persist WhatsApp session keys across restarts (private — never commit)
+      - ./wa-service/auth:/app/auth
+    expose:
+      - "3000"
+
   job-forwarder:
     build: .
     container_name: job-forwarder
     restart: unless-stopped
+    depends_on:
+      - wa-service
     volumes:
       # Persist WhatsApp session across container restarts
       - ./chrome-profile:/app/chrome-profile
@@ -13,12 +34,15 @@ services:
     env_file:
       - .env
     environment:
+      - WA_SERVICE_URL=http://wa-service:3000
       - CHROME_PROFILE_PATH=/app/chrome-profile
       - CREDENTIALS_PATH=/app/setup/credentials.json
       - TOKEN_PATH=/app/setup/token.json
     ports:
-      # VNC for QR code scanning (connect with any VNC viewer)
+      # VNC native (use VNC viewer app)
       - "5900:5900"
+      # noVNC web frontend (http://localhost:6080/vnc.html)
+      - "6080:6080"
     # Shared memory for Chrome
     shm_size: "2gb"
     logging:
