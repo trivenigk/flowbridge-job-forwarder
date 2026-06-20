@@ -1,6 +1,6 @@
 # FlowBridge — Job Forwarder
 
-**Zero-cost automated pipeline that forwards job postings from Gmail to WhatsApp groups using browser automation in Docker.**
+**Zero-cost automated pipeline that forwards job postings from Gmail to WhatsApp groups using a lightweight WhatsApp client (Baileys) in Docker.**
 
 *Built on the FlowBridge framework — a generalized email-to-messaging automation system.*
 
@@ -25,7 +25,7 @@ FlowBridge runs **on YOUR machine**, not in the cloud. For it to keep working:
 - 🔐 **Google account must stay authorized** — revoke = bot breaks
 - 📱 **WhatsApp phone must open once per 14 days** — Meta policy
 - 📊 **Google Sheet must exist** — delete it = lose queue
-- ⚡ **Unofficial WhatsApp Web automation** — account ban risk exists
+- ⚡ **Unofficial WhatsApp automation (Baileys)** — account ban risk exists
 - 👥 **Get group consent before adding bot** — people treat it as spam
 
 **Full details:** [HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) — read before install
@@ -35,21 +35,21 @@ FlowBridge runs **on YOUR machine**, not in the cloud. For it to keep working:
 ## Features
 
 - **Zero cost** — Uses only free-tier Google APIs, open-source tools, and Docker
-- **Fully containerized** — Runs in Docker with virtual display, no screen needed
+- **Fully containerized** — Two small Docker services, no browser or screen needed
 - **Smart deduplication** — Never sends the same job twice (subject-line matching)
 - **Batch messaging** — Combines all jobs into one clean message per group
 - **Dynamic groups** — Add/remove WhatsApp groups via a Google Sheet tab (no restart)
 - **Emoji-rich formatting** — Structured alerts with headers, contact info, disclaimer
 - **Auto-retry** — Failed sends retry up to 3 times across poll cycles
-- **Self-healing** — Recovers from Chrome crashes without manual intervention
+- **Self-healing** — WhatsApp socket auto-reconnects; linked session persists without re-auth
 
 ## Architecture
 
 ```
-Gmail Inbox --> Google Sheet (Queue) --> Docker Agent --> WhatsApp Groups
-                     |                       |
-               Groups Tab              Xvfb + Chrome
-            (dynamic config)          (virtual display)
+Gmail Inbox --> Google Sheet (Queue) --> job-forwarder --> wa-service --> WhatsApp
+                     |                    (Python agent)   (Baileys,     Groups +
+               Recipients Tab                              no browser)   Individuals
+            (dynamic config)
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full system design.
@@ -157,8 +157,8 @@ docker compose restart         # Restart
 | Name | What it does |
 |------|-------------|
 | **DedupGuard** | Multi-signal deduplication — sender fingerprint + body similarity + ID matching. Zero duplicates. |
-| **ClipCast** | Clipboard-based Unicode injection — bypasses ChromeDriver BMP limitation for emoji-rich messages |
-| **SessionHeal** | Self-healing Chrome sessions — auto-recovers from crashes in Docker without re-authentication |
+| **WABridge** | Lightweight Baileys sidecar — talks WhatsApp's protocol directly (no browser), native emoji, delivery-ack tracking |
+| **SessionHeal** | Auto-reconnecting WhatsApp socket — survives drops; linked session persists in a volume without re-auth |
 | **SheetConfig** | Spreadsheet-as-configuration — manage groups via Google Sheet tab, no restart needed |
 | **BatchForge** | Batch message combiner — N jobs in 1 message, reducing group noise |
 
@@ -166,9 +166,8 @@ docker compose restart         # Restart
 
 | Component | Technology | Cost |
 |-----------|-----------|------|
-| Language | Python 3.11 | Free |
-| Browser automation | Selenium + ChromeDriver | Free |
-| Virtual display | Xvfb + x11vnc | Free |
+| Agent language | Python 3.11 | Free |
+| WhatsApp client | Node 20 + Baileys (no browser) | Free |
 | Container | Docker + Docker Compose | Free |
 | Queue/Config | Google Sheets API | Free |
 | Auth | OAuth 2.0 | Free |

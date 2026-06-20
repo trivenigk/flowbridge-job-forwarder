@@ -2,8 +2,8 @@ FROM python:3.11-slim
 
 # Install Chrome + dependencies for virtual display
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    wget gnupg2 unzip curl \
-    xvfb x11vnc \
+    wget gnupg2 unzip curl procps \
+    xvfb x11vnc novnc websockify \
     libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxcursor1 \
     libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 \
     libxss1 libxtst6 libglib2.0-0 libnss3 libnspr4 libatk1.0-0 \

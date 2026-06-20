@@ -11,9 +11,9 @@ import time
 
 import schedule
 
-from config import CHECK_INTERVAL_SECONDS, LOG_FILE
+from config import CHECK_INTERVAL_SECONDS, LOG_FILE, JOBS_PER_BATCH, BATCH_DELAY_SECONDS
 from gmail_ingest import ingest_gmail_jobs
-from sheets import get_pending_jobs, mark_sent, mark_failed, get_groups
+from sheets import get_pending_jobs, mark_sent, mark_failed, get_recipients
 from whatsapp import WhatsAppSender, format_message
 
 # ---------------------------------------------------------------------------
@@ -79,26 +79,63 @@ def process_jobs() -> None:
         logger.info("No pending jobs — sleeping")
         return
 
-    # Build one combined message from all pending jobs
     separator = "\n\n" + "=" * 40 + "\n\n"
-    combined = separator.join(format_message(job) for job in jobs)
-    header = f"*{len(jobs)} Job Alert(s) - {time.strftime('%B %d, %Y')}*\n\n"
-    full_message = header + combined
 
-    # Read groups dynamically from the Sheet each cycle
-    groups = get_groups()
-    logger.info("Sending %d job(s) as a single message to %d group(s)", len(jobs), len(groups))
+    recipients = get_recipients()
+    logger.info("Loaded %d recipient(s)", len(recipients))
 
-    all_sent = True
-    for group in groups:
-        ok = sender.send_to_group(group, full_message)
-        if not ok:
-            all_sent = False
-        time.sleep(3)
+    # Per-recipient: filter jobs matching their keywords
+    job_send_status = {job["row"]: True for job in jobs}  # row -> all_sent
 
-    # Mark all rows based on result
+    for recipient in recipients:
+        name = recipient["name"]
+        rtype = recipient["type"]
+        keywords = recipient.get("keywords", [])
+
+        if keywords:
+            matching = [
+                j for j in jobs
+                if any(kw in (j.get("subject", "") + " " + j.get("body", "")).lower()
+                       for kw in keywords)
+            ]
+        else:
+            matching = jobs
+
+        if not matching:
+            logger.info("Recipient '%s' (%s): no matching jobs (kw=%s)",
+                        name, rtype, keywords)
+            continue
+
+        batches = [matching[i:i + JOBS_PER_BATCH] for i in range(0, len(matching), JOBS_PER_BATCH)]
+        total_batches = len(batches)
+        logger.info("Recipient '%s' (%s): %d job(s), %d batch(es), kw=%s",
+                    name, rtype, len(matching), total_batches, keywords or "ALL")
+
+        for batch_idx, batch in enumerate(batches, start=1):
+            combined = separator.join(format_message(job) for job in batch)
+            header = (
+                f"*Job Alerts {batch_idx}/{total_batches} "
+                f"({len(batch)} job{'s' if len(batch) != 1 else ''}) "
+                f"- {time.strftime('%B %d, %Y')}*\n\n"
+            )
+            full_message = header + combined
+
+            ok = sender.send_to_group(name, full_message)
+            time.sleep(3)
+
+            if not ok:
+                # Mark all jobs in this batch as failed for this recipient
+                for job in batch:
+                    job_send_status[job["row"]] = False
+
+            if batch_idx < total_batches:
+                logger.info("Batch %d/%d to '%s' done. Waiting %ds...",
+                            batch_idx, total_batches, name, BATCH_DELAY_SECONDS)
+                time.sleep(BATCH_DELAY_SECONDS)
+
+    # Mark each job — SENT if reached every applicable recipient, else FAILED
     for job in jobs:
-        if all_sent:
+        if job_send_status.get(job["row"], False):
             try:
                 mark_sent(job["row"])
             except Exception:

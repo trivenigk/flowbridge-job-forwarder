@@ -7,10 +7,10 @@
 | Need | Minimum | Why |
 |------|---------|-----|
 | Computer | Any Windows/Mac/Linux | Runs Docker |
-| RAM | 4 GB free | Chrome + container |
+| RAM | 2 GB free | Two small containers, no Chrome |
 | Disk | 5 GB free | Docker image + data |
-| Internet | Always on | WhatsApp Web + Gmail poll |
-| Phone | With WhatsApp installed | Scan QR code once |
+| Internet | Always on | WhatsApp (wa-service) + Gmail poll |
+| Phone | With WhatsApp installed | Link once via pairing code (or QR in logs) |
 
 ## 2. Accounts (Free)
 
@@ -28,7 +28,6 @@
 |------|---------|----------|
 | **Docker Desktop** | Runs container | https://www.docker.com/products/docker-desktop/ |
 | **Git** | Clone repo | https://git-scm.com/download/win |
-| **VNC Viewer** | Scan QR once | https://www.realvnc.com/en/connect/download/viewer/ |
 | PowerShell | Already built-in | — |
 
 ### macOS
@@ -36,14 +35,12 @@
 |------|---------|-----------------|
 | **Docker Desktop** | Runs container | Download from Docker website |
 | **Git** | Clone repo | `brew install git` or Xcode CLT |
-| **VNC** | Scan QR once | Built-in: Finder → Go → Connect to Server |
 
 ### Linux
 | Tool | Purpose | Install Command |
 |------|---------|-----------------|
 | **Docker** | Runs container | `curl -fsSL https://get.docker.com \| sudo sh` |
 | **Git** | Clone repo | `sudo apt install git` |
-| **VNC** | Scan QR once | `sudo apt install tigervnc-viewer` |
 
 ## 4. What You'll Create During Setup
 
@@ -53,13 +50,13 @@ These get created as you go — **don't need beforehand**:
 - Google Cloud Project (free tier)
 - OAuth 2.0 Desktop client (`credentials.json`)
 - `.env` file (config)
-- Chrome profile (WhatsApp session)
+- `wa-service/auth` (WhatsApp session keys)
 
 ## 5. Important Warnings Before You Start
 
 ### ⚠️ WhatsApp Terms of Service
 
-FlowBridge uses **WhatsApp Web** through browser automation. This is **unofficial** — not using WhatsApp's paid Business API.
+FlowBridge uses **Baileys** (an unofficial WhatsApp protocol client) — not WhatsApp's paid Business API.
 
 **Risks you accept:**
 - WhatsApp could detect automation and **ban your number**
@@ -70,7 +67,7 @@ FlowBridge uses **WhatsApp Web** through browser automation. This is **unofficia
 **Mitigation built-in:**
 - Low volume (1 combined message per hour max)
 - Human-like delays between sends
-- Uses your real browser session (not API)
+- Uses your real linked WhatsApp session (not the official API)
 - Deduplication prevents repeat sends
 
 **Recommendation:** Use a secondary WhatsApp number if you are worried.
@@ -107,11 +104,11 @@ FlowBridge reads **your own Gmail** and writes to **your own Sheet**. Uses OAuth
 
 | Step | Time |
 |------|------|
-| Install Docker + Git + VNC | 10–15 min |
+| Install Docker + Git | 10–15 min |
 | Create Google Cloud OAuth client | 5–10 min |
 | Create Google Sheet | 2 min |
 | Run setup script | 3 min |
-| Scan WhatsApp QR | 1 min |
+| Link WhatsApp (pairing code) | 1 min |
 | **Total first-time setup** | **~25 min** |
 
 ## 7. Skill Level

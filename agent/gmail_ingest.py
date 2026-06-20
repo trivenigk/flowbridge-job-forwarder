@@ -127,43 +127,127 @@ def _get_body(payload: dict) -> str:
     return ""
 
 
-def _is_job_email(subject: str, from_addr: str) -> bool:
+# Minimum chars of NEW (non-quoted) text required for a "Re:" email to count
+# as a real posting rather than thread chatter.
+RE_MIN_NEW_TEXT = 200
+
+
+def _strip_quoted_reply(body: str) -> str:
+    """Return only the new (non-quoted) text of a reply body.
+
+    Cuts at the first quoted-reply attribution ("On <date> ... wrote:") and
+    drops lines beginning with ">", returning the trimmed text above the quote.
+    """
+    if not body:
+        return ""
+    m = re.search(r'\bOn .*?wrote:', body, flags=re.DOTALL | re.IGNORECASE)
+    head = body[:m.start()] if m else body
+    lines = [ln for ln in head.split('\n') if not ln.lstrip().startswith('>')]
+    return '\n'.join(lines).strip()
+
+
+def _new_text_length(body: str) -> int:
+    """Length of new (non-quoted) text in a reply body."""
+    return len(_strip_quoted_reply(body))
+
+
+def _is_job_email(subject: str, from_addr: str, body: str = "") -> bool:
     """Filter out non-job emails that slip through the search query.
 
     Skips: newsletters, SaaS listings, generic career tips, course promotions.
     """
     skip_senders = [
+        # Listings/promos
         "acquire.com", "genai.works", "pinkcareers.com", "beehiiv.com",
         "substack.com", "indeed.com", "jobalerts-noreply@linkedin.com",
-        "donotreply@", "noreply@", "talent@ibm.com",
-        "careers@talentintelligence", "newsletter@",
+        # Generic noreply
+        "donotreply@", "noreply@", "no-reply@",
+        # Corporate careers (not recruiter)
+        "talent@ibm.com", "careers@talentintelligence",
+        # Newsletters
+        "newsletter@", "tldrnewsletter.com", "@tldr.", "dan@tldr",
+        "news@", "digest@", "updates@", "hello@",
+        # Partners/vendors
         "databricks.com", "snowflake.com", "atlan.com",
+        # Real estate
         "grandhomes.com", "info@grandhomes", "realestate",
+        # Recruiter platforms (aggregators, not direct)
         "bullhornstaffing.com",
-        "aws.amazon.com", "aws-educate", "amazonses.com",
-        "talent@ibm.com", "careers@", "alerts@",
-        "notifications@", "no-reply@", "noreply@",
+        # AWS ed/marketing
+        "aws.amazon.com", "aws-educate", "amazonses.com", "@aws.",
+        # Generic careers/alerts
+        "careers@", "alerts@", "notifications@",
+        # Commerce / retail
+        "scholastic.com", "@message.", "@email.", "@mail.",
+        "store@", "shop@", "marketing@", "promo@", "deals@",
+        # Social/SaaS app notifications
+        "slack.com", "notion.so", "atlassian.com",
+        # Training/coaching/community sites
+        "freedomwithai.com", "@coach.", "@training.", "@academy.",
+        "@learn.", "@courses.", "@school.",
+        # ATS / Workday / corporate confirmations
+        "myworkday.com", "@workday", "greenhouse.io", "lever.co",
+        "smartrecruiters.com", "@taleo.", "@icims.", "@jobvite.",
+        "@brassring.", "@successfactors.", "@bamboohr.",
+        # Recruiter bots / auto-screening platforms
+        "recruitbots.ai", "@bot.", "noreply-recruiter@", "auto-recruiter@",
+        "@phenom.com", "@sense.com", "@paradox.ai", "@mya.com",
     ]
     from_lower = from_addr.lower()
     for skip in skip_senders:
         if skip in from_lower:
             return False
 
-    # Skip reply threads (Re:) — these are conversations, not new postings
+    # Skip reply threads (Re:) UNLESS subject contains strong job keywords
+    # (recruiters often blast new postings on existing threads)
     if subject.lower().startswith("re:"):
-        return False
+        job_keywords = ("position", "hiring", "opportunity", "urgent", "requirement",
+                        "opening", "role", "consultant", "engineer", "developer",
+                        "architect", "analyst")
+        if not any(kw in subject.lower() for kw in job_keywords):
+            return False
+        # Even with a job keyword, require substantial NEW text — a reply that
+        # is mostly a quoted thread ("Thanks, left VM") is chatter, not a posting.
+        if _new_text_length(body) < RE_MIN_NEW_TEXT:
+            return False
 
     # Skip webinars, events, newsletters, courses
     skip_subjects = [
+        # Events
         "webinar", "virtual event", "reminder:", "register now",
         "masterclass", "workshop:", "sign up for", "course:",
-        "newsletter", "weekly digest", "daily digest",
         "you're invited", "grand opening", "open house",
+        # Live sessions / training
+        "we're live", "we are live", "join session", "session 1", "session 2",
+        "session 3", "live now", "live!", "join us", "training session",
+        "bootcamp", "cohort", "free workshop", "free training",
+        "join python", "join java", "join data", "host:",
+        # Newsletters / digests
+        "newsletter", "weekly digest", "daily digest", "weekly roundup",
+        # Promos / sales
         "free ai course", "recession proof",
+        "% off", "save 25", "save 50", "limited time", "sale ends",
+        "last chance", "deal of the day", "summer sale",
+        "let their interests", "interests lead",  # scholastic-style promos
+        # Account / auth
         "action required", "verify your", "update your",
         "aws builder id", "aws educate", "password reset",
+        # Job match spam
         "this role looks like a match", "jobs for you",
         "this job is a match",
+        # Application confirmations / ATS receipts
+        "application has been received", "thanks for applying",
+        "thank you for applying", "we received your application",
+        "application received", "application status", "application update",
+        "your application", "candidate home", "interview invitation",
+        "assessment invitation", "next steps in your", "background check",
+        "offer letter", "rejection", "unfortunately",
+        # Auto-screening bot reminders
+        "[urgent reminder]", "urgent reminder]", "pre-screening",
+        "prescreening", "initial screening", "we noticed you haven't",
+        "complete your pre-screening", "pre-screening round",
+        # News aggregators
+        "tldr", "today in ai", "top stories",
     ]
     subj_lower = subject.lower()
     for skip in skip_subjects:
@@ -228,18 +312,23 @@ def ingest_gmail_jobs() -> int:
             from_addr = headers.get("From", "")
             date_str = headers.get("Date", "")
 
+            # Extract body (needed by the Re: chatter filter below)
+            body = _get_body(msg["payload"])
+            if len(body) > MESSAGE_MAX_LENGTH * 2:
+                body = body[:MESSAGE_MAX_LENGTH * 2]
+
             # Filter non-job emails
-            if not _is_job_email(subject, from_addr):
+            if not _is_job_email(subject, from_addr, body):
                 continue
+
+            # For replies, strip the quoted thread so only the new posting
+            # text reaches WhatsApp.
+            if subject.lower().startswith("re:"):
+                body = _strip_quoted_reply(body)
 
             # Skip if subject already exists in Sheet (quick dedup)
             if subject.lower().strip() in existing_subjects:
                 continue
-
-            # Extract body
-            body = _get_body(msg["payload"])
-            if len(body) > MESSAGE_MAX_LENGTH * 2:
-                body = body[:MESSAGE_MAX_LENGTH * 2]
 
             # Parse date
             try:
