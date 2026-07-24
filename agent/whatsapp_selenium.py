@@ -1,8 +1,16 @@
 """DEPRECATED — original Selenium/Chrome WhatsApp Web sender (rollback copy).
 
 Kept for rollback only. The active sender is the Baileys HTTP client in
-whatsapp.py. To revert: restore this file's WhatsAppSender into whatsapp.py
-and re-enable the Chrome/Xvfb/VNC stack in the Dockerfile + docker-compose.yml.
+whatsapp.py. Nothing imports this module.
+
+To revert to Selenium you must restore all of the following (they were removed
+when the Chrome stack was stripped):
+  1. this file's WhatsAppSender into whatsapp.py
+  2. `selenium` + `webdriver-manager` in agent/requirements.txt
+  3. Chrome + Xvfb/x11vnc/novnc install and the docker-entrypoint.sh ENTRYPOINT
+     in the Dockerfile (see git history before the "strip Chrome stack" commit)
+  4. chrome-profile volume, VNC ports 5900/6080 and shm_size in
+     docker-compose.yml, plus CHROME_PROFILE_PATH in config.py/.env
 """
 
 import glob

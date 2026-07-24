@@ -27,24 +27,14 @@ services:
     depends_on:
       - wa-service
     volumes:
-      # Persist WhatsApp session across container restarts
-      - ./chrome-profile:/app/chrome-profile
       # Persist OAuth token
       - ./setup:/app/setup
     env_file:
       - .env
     environment:
       - WA_SERVICE_URL=http://wa-service:3000
-      - CHROME_PROFILE_PATH=/app/chrome-profile
       - CREDENTIALS_PATH=/app/setup/credentials.json
       - TOKEN_PATH=/app/setup/token.json
-    ports:
-      # VNC native (use VNC viewer app)
-      - "5900:5900"
-      # noVNC web frontend (http://localhost:6080/vnc.html)
-      - "6080:6080"
-    # Shared memory for Chrome
-    shm_size: "2gb"
     logging:
       driver: json-file
       options:

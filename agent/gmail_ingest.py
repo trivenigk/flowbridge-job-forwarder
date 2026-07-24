@@ -185,6 +185,11 @@ def _is_job_email(subject: str, from_addr: str, body: str = "") -> bool:
         # Training/coaching/community sites
         "freedomwithai.com", "@coach.", "@training.", "@academy.",
         "@learn.", "@courses.", "@school.",
+        # Law-of-attraction / manifestation / life-coaching promos
+        "miteshkhatri.com", "@miteshkhatri.",
+        # Online course platforms (MOOC marketing)
+        "mitx", "@mit.edu", "@edx.org", "coursera.org", "udemy.com",
+        "@mitxonline",
         # ATS / Workday / corporate confirmations
         "myworkday.com", "@workday", "greenhouse.io", "lever.co",
         "smartrecruiters.com", "@taleo.", "@icims.", "@jobvite.",
@@ -226,6 +231,11 @@ def _is_job_email(subject: str, from_addr: str, body: str = "") -> bool:
         "newsletter", "weekly digest", "daily digest", "weekly roundup",
         # Promos / sales
         "free ai course", "recession proof",
+        # Law-of-attraction / manifestation / coaching promos
+        "manifested", "manifestation", "manifesting", "law of attraction",
+        # Online course / certificate marketing
+        "micromasters", "mitx", "mit learn", "professional certificate",
+        "enroll now", "enroll today", "enrollment open", "now exclusively on",
         "% off", "save 25", "save 50", "limited time", "sale ends",
         "last chance", "deal of the day", "summer sale",
         "let their interests", "interests lead",  # scholastic-style promos
@@ -253,6 +263,26 @@ def _is_job_email(subject: str, from_addr: str, body: str = "") -> bool:
     for skip in skip_subjects:
         if skip in subj_lower:
             return False
+
+    # Body-level promo/webinar filter — catches marketing where the SUBJECT looks
+    # job-ish ("...opportunity at Apple...") but the BODY is a webinar/course promo.
+    body_lower = body.lower()
+    skip_body = [
+        # Law-of-attraction / manifestation / coaching promos
+        "law of attraction", "manifested", "manifestation", "manifesting",
+        "advance loa", "advanced loa", " aloa", "your inner state",
+        # Webinar / course marketing
+        "free webinar", "join our free", "webinar with", "register for the webinar",
+    ]
+    for skip in skip_body:
+        if skip in body_lower:
+            return False
+
+    # Zoom/Meet invite pattern — webinar or interview invites are not job postings
+    if "meeting id" in body_lower and (
+        "zoom" in body_lower or "webinar" in body_lower or "password:" in body_lower
+    ):
+        return False
 
     return True
 
