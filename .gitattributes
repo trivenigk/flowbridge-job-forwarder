@@ -1,0 +1,12 @@
+# Shell scripts and container files MUST use LF.
+# On Windows, core.autocrlf rewrites working copies to CRLF; Docker COPYs the
+# working copy, and a CRLF shebang ("#!/bin/bash\r") makes the Linux kernel look
+# for an interpreter named "/bin/bash\r" -> "exec: no such file or directory".
+*.sh            text eol=lf
+Dockerfile      text eol=lf
+*.Dockerfile    text eol=lf
+docker-entrypoint.sh text eol=lf
+docker-compose.yml   text eol=lf
+
+# PowerShell is fine with CRLF on Windows
+*.ps1           text eol=crlf

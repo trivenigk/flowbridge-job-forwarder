@@ -34,6 +34,7 @@ VOLUME /app/chrome-profile
 
 # Entrypoint: start virtual display then run agent
 COPY docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod +x /docker-entrypoint.sh
+# Strip CR so a Windows (CRLF) checkout can't break the shebang
+RUN sed -i 's/\r$//' /docker-entrypoint.sh && chmod +x /docker-entrypoint.sh
 
 ENTRYPOINT ["/docker-entrypoint.sh"]
