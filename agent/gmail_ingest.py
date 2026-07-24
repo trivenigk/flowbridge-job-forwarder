@@ -167,6 +167,8 @@ def _is_job_email(subject: str, from_addr: str, body: str = "") -> bool:
         # Newsletters
         "newsletter@", "tldrnewsletter.com", "@tldr.", "dan@tldr",
         "news@", "digest@", "updates@", "hello@",
+        "deeplearning.ai", "thebatch@", "@thebatch.",
+        "@newsletter.", "@news.", "@mailer.", "@sendgrid.", "@substack.",
         # Partners/vendors
         "databricks.com", "snowflake.com", "atlan.com",
         # Real estate
@@ -273,6 +275,13 @@ def _is_job_email(subject: str, from_addr: str, body: str = "") -> bool:
         "advance loa", "advanced loa", " aloa", "your inner state",
         # Webinar / course marketing
         "free webinar", "join our free", "webinar with", "register for the webinar",
+        # Newsletter / bulk-mailer chrome. A recruiter writing about a role does
+        # not put "view in browser" or a preferences link in the message.
+        "view in browser", "view this email in your browser",
+        "view online", "submit a tip", "manage your preferences",
+        "manage preferences", "manage your subscription",
+        "you are receiving this email because", "you're receiving this email because",
+        "update your profile", "was sent to you by", "email preferences",
     ]
     for skip in skip_body:
         if skip in body_lower:
