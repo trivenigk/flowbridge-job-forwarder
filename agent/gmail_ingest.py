@@ -151,7 +151,50 @@ def _new_text_length(body: str) -> int:
     return len(_strip_quoted_reply(body))
 
 
-def _is_job_email(subject: str, from_addr: str, body: str = "") -> bool:
+# A domain must have produced this many forwarded jobs before it counts as a
+# known recruiter source. The threshold is what makes this safe: leaked promos
+# that were SENT once or twice never reach it, while real recruiter domains
+# appear 15-80+ times.
+TRUSTED_DOMAIN_MIN_SENT = 3
+
+# Explicit "this is a job posting" evidence. Unknown senders must show at least
+# one of these; known recruiter domains skip the check.
+JOB_SIGNALS = (
+    "hiring", "position", "opening", "requirement", "job description",
+    "contract", "full time", "fulltime", "full-time", "c2c", "corp to corp",
+    "w2", "resume", "consultant", "candidate", "onsite", "hybrid",
+    "visa", "h1b", "green card", "usc", "rate", "jd ", "job title",
+    "please share", "interested candidates", "immediate joiner",
+)
+
+
+def _sender_domain(from_addr: str) -> str:
+    """Extract the lowercase domain from a From header."""
+    match = re.search(r'@([\w.-]+)', from_addr or "")
+    return match.group(1).lower().strip(".") if match else ""
+
+
+def build_trusted_domains(rows: list, min_sent: int = TRUSTED_DOMAIN_MIN_SENT) -> set:
+    """Derive trusted recruiter domains from the Queue's own history.
+
+    Counts SENT rows per sender domain. The Sheet is its own training signal:
+    domains that have repeatedly produced real forwarded jobs are trusted.
+    """
+    counts = {}
+    for row in rows[1:]:  # skip header
+        if len(row) > 5 and row[1].strip().upper() == "SENT":
+            domain = _sender_domain(row[5])
+            if domain:
+                counts[domain] = counts.get(domain, 0) + 1
+    return {d for d, n in counts.items() if n >= min_sent}
+
+
+def _is_job_email(
+    subject: str,
+    from_addr: str,
+    body: str = "",
+    trusted_domains: set = None,
+) -> bool:
     """Filter out non-job emails that slip through the search query.
 
     Skips: newsletters, SaaS listings, generic career tips, course promotions.
@@ -293,6 +336,21 @@ def _is_job_email(subject: str, from_addr: str, body: str = "") -> bool:
     ):
         return False
 
+    # Sender reputation. Runs LAST so the blocklists above always win — a domain
+    # can never "earn" its way past an explicit block.
+    if trusted_domains is not None:
+        domain = _sender_domain(from_addr)
+        if domain in trusted_domains:
+            return True
+        # Unknown sender: require explicit job evidence rather than trusting the
+        # broad Gmail search query (which matches on single words like "spark").
+        if not any(sig in subj_lower or sig in body_lower for sig in JOB_SIGNALS):
+            logger.info(
+                "Skipped unknown sender '%s' (no job signal): %s",
+                domain, subject[:60],
+            )
+            return False
+
     return True
 
 
@@ -338,6 +396,13 @@ def ingest_gmail_jobs() -> int:
         if len(row) > 2 and row[2]:
             existing_subjects.add(row[2].lower().strip())
 
+    # Derive trusted recruiter domains from the same rows (no extra API call)
+    trusted_domains = build_trusted_domains(existing_rows)
+    logger.info(
+        "Trusted recruiter domains: %d (>=%d forwarded jobs each)",
+        len(trusted_domains), TRUSTED_DOMAIN_MIN_SENT,
+    )
+
     queued = 0
     for msg_ref in messages:
         try:
@@ -357,7 +422,7 @@ def ingest_gmail_jobs() -> int:
                 body = body[:MESSAGE_MAX_LENGTH * 2]
 
             # Filter non-job emails
-            if not _is_job_email(subject, from_addr, body):
+            if not _is_job_email(subject, from_addr, body, trusted_domains):
                 continue
 
             # For replies, strip the quoted thread so only the new posting
